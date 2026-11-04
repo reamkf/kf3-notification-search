@@ -49,6 +49,7 @@ const tooling = {
   },
   staged: {
     "*.{js,jsx,ts,tsx,mts,cts}": "vp check --fix",
+    "*.{json,jsonc}": "vp check --fix",
   },
 };
 
