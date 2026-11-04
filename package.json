@@ -45,15 +45,15 @@
     "wrangler": "^4.156.0"
   },
   "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@0.3.3",
-    "vitest": "4.1.11",
-    "@vitest/utils": "4.1.11",
+    "@vitest/expect": "4.1.11",
+    "@vitest/mocker": "4.1.11",
+    "@vitest/pretty-format": "4.1.11",
     "@vitest/runner": "4.1.11",
     "@vitest/snapshot": "4.1.11",
-    "@vitest/expect": "4.1.11",
     "@vitest/spy": "4.1.11",
-    "@vitest/pretty-format": "4.1.11",
-    "@vitest/mocker": "4.1.11"
+    "@vitest/utils": "4.1.11",
+    "vite": "npm:@voidzero-dev/vite-plus-core@0.3.3",
+    "vitest": "4.1.11"
   },
   "packageManager": "bun@1.4.0"
 }
