@@ -22,6 +22,8 @@ export default defineConfig({
   ],
   webServer: {
     command: "bun run dev --host 127.0.0.1",
+    // cf devが別プロセスグループのViteへ終了シグナルを転送できるようにする。
+    gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
     url: "http://127.0.0.1:5173",
     reuseExistingServer: !process.env.CI,
   },
