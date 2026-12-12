@@ -63,6 +63,21 @@ const jsonResponse = (body: JsonInput, status = 200, headers: HeadersInit = {}) 
     headers: { "content-type": "application/json", ...headers },
   });
 
+const interruptedResponse = (status: number, signal?: AbortSignal | null) =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("["));
+        if (signal) {
+          signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
+        } else {
+          controller.error(new TypeError("connection closed"));
+        }
+      },
+    }),
+    { status, headers: { "Retry-After": "30" } },
+  );
+
 const mockNewsApi = ({
   news,
   headers = {
@@ -251,6 +266,76 @@ describe("keyword filtering", () => {
 });
 
 describe("KemonoFriends3NewsSearch", () => {
+  it("初回GETの本文が途中で切断されたら一覧を表示せず取得失敗を知らせる", async () => {
+    mockNewsApi({ news: [], getResponses: [interruptedResponse(200)] });
+    mount();
+    await waitForText("データの取得に失敗しました。");
+    expect(getRefreshIndicator()).toBeNull();
+    expect(container.querySelector("li")).toBeNull();
+  });
+
+  it("初回GETの本文が15秒間停止したら読み込みを終了する", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) =>
+      interruptedResponse(200, init?.signal),
+    );
+    mount();
+    await flushFakeUpdates();
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushFakeUpdates();
+    expect(container.textContent).toContain("データの取得に失敗しました。");
+  });
+
+  it("429の本文が停止しても15秒でヘッダーの待機時間を適用し、再取得できる", async () => {
+    vi.useFakeTimers();
+    const checkedAt = new Date().toISOString();
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "POST"
+        ? interruptedResponse(429, init.signal)
+        : jsonResponse([createNews(1, "更新前")], 200, {
+            "X-KF3-News-Source": "merged",
+            "X-KF3-News-Official-Checked-At": checkedAt,
+          }),
+    );
+    mount();
+    await flushFakeUpdates();
+    getRefreshButton()?.click();
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(getRefreshIndicator()?.dataset.refreshStatus).toBe("refreshing");
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushFakeUpdates();
+    expect(getRefreshIndicator()?.dataset.refreshStatus).toBe("cooldown");
+    expect(container.textContent).toContain("更新前");
+    expect(container.querySelector("time")?.dateTime).toBe(checkedAt);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await flushFakeUpdates();
+    expect(getRefreshButton()?.disabled).toBe(false);
+  });
+
+  it("429後のGETが途中で切断されたら一覧と最終取得日時を維持する", async () => {
+    const checkedAt = new Date(Date.now() - 30_000).toISOString();
+    mockNewsApi({
+      news: [],
+      getResponses: [
+        jsonResponse([createNews(1, "更新前")], 200, {
+          "X-KF3-News-Source": "merged",
+          "X-KF3-News-Official-Checked-At": checkedAt,
+        }),
+        interruptedResponse(200),
+      ],
+      refreshResponses: [jsonResponse({ officialCheckedAt: new Date().toISOString() }, 429)],
+    });
+    mount();
+    await waitForText("更新前");
+    getRefreshButton()?.click();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    await flushUpdates();
+    expect(container.textContent).toContain("更新前");
+    expect(container.querySelector("time")?.dateTime).toBe(checkedAt);
+  });
+
   it("相対時刻とcooldownのtimerは非表示中に停止し、復帰時に再計算する", async () => {
     vi.useFakeTimers();
     const baseTime = Date.parse("2026-08-30T00:00:00.000Z");

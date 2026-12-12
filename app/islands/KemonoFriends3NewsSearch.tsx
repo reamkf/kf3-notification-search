@@ -30,7 +30,7 @@ const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const REFRESH_STALE_AFTER_MS = 5 * 60 * 1000;
 const MAX_REFRESH_ATTEMPTS = 3;
 const DEFAULT_RETRY_AFTER_MS = 1_000;
-const REFRESH_TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 15_000;
 const REFRESH_COOLDOWN_MS = 5 * 60_000;
 const SEARCH_OPTIONS_TRANSITION_MS = 300;
 const METADATA_TEXT_CLASS = "text-sm font-normal leading-5 text-gray-600";
@@ -497,7 +497,7 @@ const extractBusyResponseMetadata = async (
 // 429で他クライアントの更新を知った場合、一覧ごと再取得して時刻と一覧のペアを一致させる。
 const loadLatestNewsPayload = async (): Promise<NewsPayload | null> => {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     const response = await fetch("/api/kf3-news", { signal: controller.signal });
     if (!response.ok) return null;
@@ -623,7 +623,7 @@ const KemonoFriends3NewsSearch = ({ onNewsRowRender }: KemonoFriends3NewsSearchP
     const execute = async (attempt: number): Promise<void> => {
       if (!mountedRef.current || generationRef.current !== generation) return;
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
+      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
       refreshAbortRef.current = controller;
       try {
         const requestInit: RequestInit = { method: "POST", signal: controller.signal };
@@ -647,7 +647,6 @@ const KemonoFriends3NewsSearch = ({ onNewsRowRender }: KemonoFriends3NewsSearchP
         }
 
         if (response.status === 429) {
-          clearTimeout(timeout);
           const bodyClone = response.clone();
           const cooldownMs = await parseCooldownMs(response);
           if (!mountedRef.current || generationRef.current !== generation) return;
@@ -660,6 +659,7 @@ const KemonoFriends3NewsSearch = ({ onNewsRowRender }: KemonoFriends3NewsSearchP
             },
             bodyClone,
           );
+          if (!mountedRef.current || generationRef.current !== generation) return;
           refreshInFlightRef.current = false;
           updateRefreshState({
             status: "cooldown",
@@ -787,6 +787,7 @@ const KemonoFriends3NewsSearch = ({ onNewsRowRender }: KemonoFriends3NewsSearchP
     const generation = (generationRef.current ?? 0) + 1;
     generationRef.current = generation;
     const loadNews = async () => {
+      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
       try {
         const response = await fetch("/api/kf3-news", { signal: controller.signal });
         if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
@@ -822,11 +823,13 @@ const KemonoFriends3NewsSearch = ({ onNewsRowRender }: KemonoFriends3NewsSearchP
           }, 50);
         }
       } catch (error) {
-        if (controller.signal.aborted || !mountedRef.current) return;
+        if (!mountedRef.current || generationRef.current !== generation) return;
         hideInitialLoadingIndicator();
         console.error("Failed to fetch news data:", error);
         setInitialErrorMessage("データの取得に失敗しました。\n時間を空けて再度お試しください。");
         setInitialLoadStatus("error");
+      } finally {
+        clearTimeout(timeout);
       }
     };
 

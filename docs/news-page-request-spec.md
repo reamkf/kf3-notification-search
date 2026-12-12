@@ -12,6 +12,8 @@
 
 お知らせデータはshellのHTML解析中にpreloadを開始する別HTTPリクエストで取得し、hydration後のIslandがその結果を利用する。shellの応答とデータ取得のCPU時間を同じリクエストへ合算しない。GETからrefreshを開始したり、`waitUntil`でデータ取得を継続したりしない。
 
+ブラウザは初回GET、refresh、429後の再取得にそれぞれ15秒の制限を設け、本文の受信までを対象とする。初回GETに失敗した場合はエラーを表示する。429の本文を取得できない場合はヘッダーから待機時間を決める。再取得に失敗しても表示中の一覧と最終取得日時は変更しない。
+
 `GET /robots.txt`は`User-agent: *`と空の`Disallow:`を含む静的テキストを返し、クロールを制限しない。`GET /apple-touch-icon.png`、`GET /apple-touch-icon-precomposed.png`、`GET /apple-touch-icon-160x160.png`は既存faviconの256×256 PNGを静的配信する。shellには`/apple-touch-icon.png`へのリンクを含める。これらのアセットはWorkerを起動せず、存在しないパスとAPIのWorker fallbackは維持する。
 
 ## `GET /api/kf3-news`
