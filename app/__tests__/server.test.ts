@@ -1028,7 +1028,10 @@ describe("Worker API handler", () => {
     });
     const response = await callFetch(
       handler,
-      new Request("https://example.com/api/kf3-news/refresh", { method: "POST" }),
+      new Request("https://example.com/api/kf3-news/refresh", {
+        method: "POST",
+        headers: { "X-KF3-News-Data-Version": "content-09612b07b5ecb5a5" },
+      }),
       setup.env,
     );
     // SAFETY: This response is the successful refresh payload used by the test.
@@ -1041,7 +1044,7 @@ describe("Worker API handler", () => {
     expect(response.status).toBe(200);
     expect(payload.news).toHaveLength(MIN_OFFICIAL_ENTRY_COUNT);
     expect(payload.news[0].category).toBe("refresh");
-    const expectedEtag = hashNewsClientJson(JSON.stringify(payload.news));
+    const expectedEtag = await hashNewsClientJson(JSON.stringify(payload.news));
     expect(payload.metadata).toEqual({
       ...createNewsCacheMetadata(
         "merged",
@@ -2470,9 +2473,12 @@ describe("queue handler", () => {
 });
 
 describe("hashNewsClientJson", () => {
-  it("同一覧は同一値、異なる一覧は異なる値を返す", () => {
-    expect(hashNewsClientJson("[]")).toBe("content-09612b07b5ecb5a5");
-    expect(hashNewsClientJson('[{"title":"お知らせ𠮷"}]')).toBe("content-9bcac608ebb7c1fb");
-    expect(hashNewsClientJson('[{"title":"a"}]')).not.toBe(hashNewsClientJson('[{"title":"b"}]'));
+  it("表示用JSONのUTF-8バイト列からSHA-256の世代識別子を生成する", async () => {
+    expect(await hashNewsClientJson("[]")).toBe(
+      "content-4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    );
+    expect(await hashNewsClientJson('[{"title":"お知らせ𠮷"}]')).toBe(
+      "content-1d4b7ded048155c48b16a74e342705c01b4b09d60c91f8df0c3e9fd8e81fab48",
+    );
   });
 });
