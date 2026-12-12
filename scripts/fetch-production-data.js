@@ -1,43 +1,17 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
-
-const bucket = "kf3-notif-data";
-const archiveKeys = ["archive/current.json", "entries_merged_20241107.json"];
-const localPersistenceArgs = process.env.WRANGLER_PERSIST_TO
-  ? ["--persist-to", process.env.WRANGLER_PERSIST_TO]
-  : [];
-
-const runWrangler = (args) =>
-  new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["x", "wrangler", ...args], {
-      cwd: process.cwd(),
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    let stderr = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stderr }));
-  });
+import { archiveKeys, bucket, seedLocalR2 } from "./local-r2.js";
 
 const isNewsDocument = (value) => !Array.isArray(value) && Array.isArray(value?.news);
 
 const findProductionData = async (temporaryFile) => {
   for (const key of archiveKeys) {
-    const result = await runWrangler([
-      "r2",
-      "object",
-      "get",
-      `${bucket}/${key}`,
-      "--remote",
-      "--file",
-      temporaryFile,
-    ]);
-    if (result.code !== 0) continue;
+    const child = Bun.spawn(
+      [process.execPath, "x", "cf", "r2", "objects", "get", key, "--bucket-name", bucket],
+      { stdin: "ignore", stdout: Bun.file(temporaryFile), stderr: "ignore" },
+    );
+    if ((await child.exited) !== 0) continue;
 
     try {
       const value = JSON.parse(await readFile(temporaryFile, "utf8"));
@@ -59,24 +33,7 @@ const main = async () => {
       return;
     }
 
-    for (const key of archiveKeys) {
-      const result = await runWrangler([
-        "r2",
-        "object",
-        "put",
-        `${bucket}/${key}`,
-        "--local",
-        ...localPersistenceArgs,
-        "--file",
-        temporaryFile,
-        "--content-type",
-        "application/json",
-        "--force",
-      ]);
-      if (result.code !== 0) {
-        throw new Error(`本番データのローカルR2への投入に失敗しました: ${result.stderr.trim()}`);
-      }
-    }
+    await seedLocalR2(temporaryFile);
     console.log(`本番R2の${sourceKey}をローカルR2へ投入しました`);
   } finally {
     await rm(temporaryDirectory, { recursive: true, force: true });

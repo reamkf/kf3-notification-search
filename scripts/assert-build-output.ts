@@ -1,8 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 
-const distDir = "dist";
+const workerDir = ".cloudflare/output/v1/workers/default";
+const distDir = `${workerDir}/assets`;
 const indexHtmlPath = `${distDir}/index.html`;
-const workerPath = `${distDir}/index.js`;
+const { manifest } = JSON.parse(readFileSync(`${workerDir}/worker.config.json`, "utf8"));
+const workerPath = `${workerDir}/bundle/${manifest.mainModule}`;
 const siteOrigin = process.env.VITE_SITE_ORIGIN;
 
 if (!siteOrigin) throw new Error("VITE_SITE_ORIGIN is required for the SSG build");

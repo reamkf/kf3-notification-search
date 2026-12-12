@@ -1,12 +1,9 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
-import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import ssg from "@hono/vite-ssg";
 import honox from "honox/vite";
 import { defineConfig, lazyPlugins } from "vite-plus";
-import build, {
-  defaultOptions as cloudflareWorkersBuildOptions,
-} from "@hono/vite-build/cloudflare-workers";
 
 const cloudflareDevOptimizeDeps = {
   name: "kf3notif-cloudflare-vite-optimize",
@@ -69,11 +66,7 @@ export default defineConfig(({ command, mode }) => {
             },
           },
           {
-            plugins: [
-              cloudflareTest({
-                wrangler: { configPath: "./wrangler.test.toml" },
-              }),
-            ],
+            plugins: [cloudflareTest({ config: true, remoteBindings: false })],
             test: {
               name: "worker",
               include: ["app/**/*.worker.test.ts"],
@@ -81,6 +74,16 @@ export default defineConfig(({ command, mode }) => {
           },
         ],
       },
+    };
+  }
+
+  if (mode === "restore") {
+    if (command !== "serve") throw new Error("The restore Worker is local-only");
+    return {
+      ...tooling,
+      publicDir: false,
+      server: { host: "127.0.0.1", port: 8790, strictPort: true },
+      plugins: cloudflare(),
     };
   }
 
@@ -93,9 +96,7 @@ export default defineConfig(({ command, mode }) => {
       },
       plugins: lazyPlugins(() => [
         tailwindcss(),
-        ...cloudflare({
-          config: { main: "./app/dev-server.ts" },
-        }),
+        ...cloudflare({ viteEnvironment: { name: "kf3notif" } }),
         cloudflareDevOptimizeDeps,
         honox({
           entry: "./app/dev-server.ts",
@@ -132,12 +133,12 @@ export default defineConfig(({ command, mode }) => {
     };
   }
 
+  if (mode !== "client") {
+    return { ...tooling, publicDir: "dist", plugins: cloudflare() };
+  }
+
   return {
     ...tooling,
-    server: {
-      host: true,
-      allowedHosts: true,
-    },
     plugins: lazyPlugins(() => [
       tailwindcss(),
       honox({
@@ -145,20 +146,6 @@ export default defineConfig(({ command, mode }) => {
         client: {
           input: ["/app/client.ts", "/app/style.css", "/app/font.css"],
         },
-        devServer: {
-          handleHotUpdate({ server, modules }) {
-            if (!modules.some((module) => module.ssrModule)) return;
-            server.hot.send({ type: "full-reload" });
-            return [];
-          },
-        },
-      }),
-      build({
-        external: ["cloudflare:workers"],
-        entryContentAfterHooks: [
-          ...(cloudflareWorkersBuildOptions.entryContentAfterHooks ?? []),
-          () => 'export { NewsRefreshCoordinator } from "/app/news-refresh-coordinator.ts";',
-        ],
       }),
     ]),
     ssr: {

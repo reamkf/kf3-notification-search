@@ -4,6 +4,7 @@ dist/
 # dev
 .hono/
 .wrangler/
+.cloudflare/
 .yarn/
 !.yarn/releases
 .vscode/*

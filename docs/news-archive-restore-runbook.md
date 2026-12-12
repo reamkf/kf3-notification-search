@@ -6,7 +6,7 @@
 
 復元APIのrequest形式、snapshot keyの制約、dry-run/applyのエラーコードは [お知らせ機能共通仕様の復元仕様](./news-spec.md#復元仕様) を参照する。本書はAPI契約の全表を再掲せず、運用担当者が行う確認と操作だけを記載する。
 
-- `wrangler.restore.toml`のlocalhost専用Workerを使用する。
+- `cloudflare.config.ts` の`restore`モードでlocalhost専用Workerを使用する。
 - 復元Workerはdeployしない。
 - 公開routeを追加しない。
 - remote bindingは本番R2とKVを直接操作するため、対象を確認してから起動する。
@@ -18,7 +18,7 @@
 1. 復元対象のaccountを確認する。
 
    ```bash
-   bunx wrangler whoami
+   bunx cf auth whoami
    ```
 
 2. 対象account、R2 bucket、snapshot key、復元理由をメンテナー本人が確認する。

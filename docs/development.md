@@ -22,17 +22,17 @@ bun run seed:production
 ## Cloudflareへログイン
 
 ```bash
-bunx wrangler login
+bunx cf auth login
 ```
 
 ## Cloudflareリソースを準備
 
 ### KV namespace
 
-KV namespaceを初回だけ作成し、表示されたIDを`wrangler.toml`の`KF3_NOTIF_CACHE`へ設定する。既存namespaceを使う場合は作成を省略する。
+KV namespaceを初回だけ作成し、表示されたIDを `cloudflare.config.ts` の`KF3_NOTIF_CACHE`へ設定する。既存namespaceを使う場合は作成を省略する。
 
 ```bash
-bunx wrangler kv namespace create KF3_NOTIF_CACHE
+bunx cf kv namespaces create --title KF3_NOTIF_CACHE
 ```
 
 ### 本番データ用R2
@@ -40,30 +40,29 @@ bunx wrangler kv namespace create KF3_NOTIF_CACHE
 既存の場合は作成を省略する。
 
 ```bash
-bunx wrangler r2 bucket create kf3-notif-data
+bunx cf r2 buckets create --name kf3-notif-data
 ```
 
 ### バックアップ用R2
 
-これらのコマンドを実行する前に、対象アカウントとバケット名を確認する。
+対象アカウントとバケット名を確認する。`replace`はルール全体を置き換えるため、以下は新規バケット専用。既存バケットでは`get`で現在のルールを確認し、残すルールも含めて設定する。
 
 ```bash
-bunx wrangler r2 bucket create kf3-notif-backup
-bunx wrangler r2 bucket lifecycle add kf3-notif-backup daily-90d daily/ --expire-days 90
-bunx wrangler r2 bucket lock add kf3-notif-backup daily-30d daily/ --retention-days 30
-bunx wrangler r2 bucket lock add kf3-notif-backup monthly-30d monthly/ --retention-days 30
-bunx wrangler r2 bucket lifecycle list kf3-notif-backup
-bunx wrangler r2 bucket lock list kf3-notif-backup
+bunx cf r2 buckets create --name kf3-notif-backup
+bunx cf r2 buckets lifecycle replace kf3-notif-backup --rules '[{"id":"daily-90d","enabled":true,"conditions":{"prefix":"daily/"},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":7776000}}}]'
+bunx cf r2 buckets locks replace kf3-notif-backup --rules '[{"id":"daily-30d","enabled":true,"prefix":"daily/","condition":{"type":"Age","maxAgeSeconds":2592000}},{"id":"monthly-30d","enabled":true,"prefix":"monthly/","condition":{"type":"Age","maxAgeSeconds":2592000}}]'
+bunx cf r2 buckets lifecycle get kf3-notif-backup
+bunx cf r2 buckets locks get kf3-notif-backup
 ```
 
 Lifecycleは`daily/`だけを90日後に削除する。`monthly/`にはexpire ruleを設定せず長期保持する。Bucket Lockは削除だけでなく上書きも防ぎ、適用後のobjectにも作用する。30日lockより短いexpire期間は設定しない。
 
 ### archive更新Queue
 
-Queueを初回deploy前に一度だけ作成する。既存Queueを使う場合は作成を省略する。QueueはWrangler deployによって自動作成される前提にしない。
+Queueを初回deploy前に一度だけ作成する。既存Queueを使う場合は作成を省略する。
 
 ```bash
-bunx wrangler queues create kf3-notif-archive-update
+bunx cf queues create --queue-name kf3-notif-archive-update
 ```
 
 producerとconsumerは同じWorkerに設定し、Queue名は`kf3-notif-archive-update`とする。
@@ -73,7 +72,7 @@ producerとconsumerは同じWorkerに設定し、Queue名は`kf3-notif-archive-u
 既存データを初回移行する場合は、リポジトリ外のファイルを指定してdata bucketへアップロードする。既存の`entries_merged_20241107.json`は互換性のため残し、削除しない。
 
 ```bash
-bunx wrangler r2 object put kf3-notif-data/entries_merged_20241107.json --file="D:/path/to/entries_merged_20241107.json" --content-type=application/json --remote
+bunx cf r2 objects put entries_merged_20241107.json --bucket-name kf3-notif-data --file="D:/path/to/entries_merged_20241107.json" --content-type=application/json
 ```
 
 通常の累積archiveは`KF3_NOTIF_DATA/archive/current.json`である。これがない初回だけ`entries_merged_20241107.json`を読み込み、Queue consumerまたは03:15 JSTのscheduled fallbackの初回更新で`archive/current.json`を作成する。backupは`KF3_NOTIF_BACKUP/daily/YYYY/MM/DD/`と`KF3_NOTIF_BACKUP/monthly/YYYY-MM.json`へ保存する。
@@ -94,7 +93,7 @@ Worker、ローカルR2、scheduled handler、Queue consumerを確認する場�
 VITE_SITE_ORIGIN=http://127.0.0.1:8787 bun run preview
 ```
 
-`bun run dev`はCloudflare公式Vite plugin上でHonoXのUI/HMRとWorkerを同時に起動し、ローカルのKV、R2、Durable Object、Queue bindingを利用する。`bun run preview`はビルド後のWorkerをWranglerで起動する統合確認用である。どちらもR2とDurable Objectはローカルストレージを使用し、本番bucketへ接続する`--remote`操作をローカル確認で使用しない。
+`bun run dev`はCloudflare公式Vite plugin上でHonoXのUI/HMRとWorkerを同時に起動する。`bun run preview`はビルド済みのWorkerとStatic Assetsを起動する。どちらもローカルのKV、R2、Durable Object、Queueを使用する。`cf r2 objects`でローカルデータを操作するときは必ず`--local`を付ける。省略すると本番バケットが対象になる。
 
 本番の`GET /`はStatic AssetsからSSG済みshellを返す。ブラウザはHTML解析中に`GET /api/kf3-news`のpreloadを開始し、hydration後のIslandがその結果を利用する。必要に応じて`POST /api/kf3-news/refresh`を別リクエストで呼ぶ。Workerを起動せず、公式取得やmergeのCPU時間をshellへ持ち込まない。
 
@@ -106,7 +105,7 @@ VITE_SITE_ORIGIN=http://127.0.0.1:8787 bun run preview
 curl "http://localhost:8787/cdn-cgi/handler/scheduled?format=json&cron=15+18+*+*+*&time=1785608100000"
 ```
 
-固定時刻`1785608100000`は`2026-08-01T18:15:00Z`、JSTでは`2026-08-02 03:15:00`である。実装済みWranglerが`/__scheduled` routeを表示する場合は、そのrouteへ読み替える。
+固定時刻`1785608100000`は`2026-08-01T18:15:00Z`、JSTでは`2026-08-02 03:15:00`である。
 
 確認項目:
 
@@ -131,7 +130,7 @@ curl "http://localhost:8787/cdn-cgi/handler/scheduled?format=json&cron=15+18+*+*
 
 ## Queue consumerをローカルで確認
 
-Queue consumerは`wrangler.toml`の`kf3-notif-archive-update`を使用し、batch size 1、concurrency 1で動作する。consumer invocation開始時の`Date.now()`を`updateNewsArchive`へ渡し、`trigger=queue`、`invalidateDisplayCache=false`で実行する。consumerはrefresh由来の表示KVを維持し、heartbeatを送らず、更新失敗時はmessageをackせず60秒後にretryする。
+Queue consumerは `cloudflare.config.ts` の`kf3-notif-archive-update`を使用し、batch size 1、concurrency 1で動作する。consumer invocation開始時の`Date.now()`を`updateNewsArchive`へ渡し、`trigger=queue`、`invalidateDisplayCache=false`で実行する。consumerはrefresh由来の表示KVを維持し、heartbeatを送らず、更新失敗時はmessageをackせず60秒後にretryする。
 
 producerのenqueue契約とconsumer handlerの実行契約は、それぞれ独立したテストとして次で確認する。
 
@@ -141,7 +140,7 @@ bun run test
 
 unit testは`Queue.send()`をmockしてrefreshのenqueue契約を確認し、Worker binding testは合成したmessage batchで`handler.queue()`を直接呼び、実R2とKVに対するconsumer契約を確認する。CloudflareまたはMiniflareによる実Queue配送はこのテストの対象外である。
 
-`wrangler.test.toml`は本番と同じQueue名をローカルシミュレーター内で使用する。テストでHealthchecks.ioへ接続したり、本番Queueへ送信したりしない。
+Workerテストは本番と同じQueue名をローカルシミュレーター内で使用する。テストでHealthchecks.ioへ接続したり、本番Queueへ送信したりしない。
 
 ## テストとデプロイ
 
@@ -166,7 +165,7 @@ SSGのOG image URLを固定するため、`VITE_SITE_ORIGIN`はbuild時に必須
 Healthchecks.ioのHobbyist planで`kf3notif-daily-archive` checkを作成し、Cron scheduleを`15 18 * * *`、timezoneをUTC、grace timeを30分に設定する。これは03:15 JSTのscheduled fallbackを監視対象とし、Queue consumerにはheartbeatを設定しない。メンテナーのメール通知を有効にした後、check固有のping URLを対話入力でWorker secretへ保存する。URL自体をshell履歴、log、Gitへ残さない。
 
 ```bash
-bunx wrangler secret put HEALTHCHECKS_PING_URL
+bunx cf workers secrets update HEALTHCHECKS_PING_URL --worker kf3notif --type secret_text
 ```
 
 ### Cloudflare Rate LimitingとWAF
@@ -182,7 +181,7 @@ refreshは公開routeのため、アプリケーションのDurable Object lease
 ### デプロイ
 
 ```bash
-bun run deploy
+VITE_SITE_ORIGIN=https://<worker-host> bun run deploy
 ```
 
 デプロイ後はWorkerのURLで次を確認する。
@@ -214,4 +213,4 @@ CloudflareのWorkers Buildsを使うと、GitHubまたはGitLabのリポジト�
 
 新規Workerの場合は **Workers & Pages** の **Create application** から **Import a repository** を選び、リポジトリを接続して **Save and Deploy** を実行する。
 
-Cloudflare dashboardのWorker名と、対象ディレクトリのWrangler設定にある`name`を一致させる必要がある。詳細は [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) を参照する。
+Cloudflare dashboardのWorker名と `cloudflare.config.ts` の`worker.name`を一致させる。ビルドコマンドは`bun run build`、デプロイコマンドは`bunx cf deploy --prebuilt`に設定し、環境変数`VITE_SITE_ORIGIN`を指定する。詳細は [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) を参照する。

@@ -151,7 +151,7 @@ Queue consumerまたはscheduled fallbackで検証に失敗した場合は、R2�
 
 ## 復元仕様
 
-復元機能は本番Workerの公開APIではない。`wrangler.restore.toml`でlocalhost専用Workerを起動し、remote binding経由で本番R2とKVを操作する。復元Worker自体はデプロイしない。実際の操作手順は [お知らせアーカイブ条件付き復元runbook](./news-archive-restore-runbook.md) を参照する。
+復元機能は本番Workerの公開APIではない。`bun run restore:dev`でlocalhost専用Workerを起動し、remote binding経由で本番R2とKVを操作する。復元Worker自体はデプロイしない。実際の操作手順は [お知らせアーカイブ条件付き復元runbook](./news-archive-restore-runbook.md) を参照する。
 
 復元APIは`POST http://127.0.0.1:8790/restore`で、`daily/...json`または`monthly/...json`のsnapshotだけを受け付ける。日次キーは`daily/YYYY/MM/DD/<filename>.json`、月次キーは`monthly/YYYY-MM.json`に限定し、日次の`filename`には英数字、ピリオド、アンダースコア、ハイフンだけを許可する。request URLのhostnameが`localhost`、`127.0.0.1`、`[::1]`のいずれでもない場合は拒否する。
 

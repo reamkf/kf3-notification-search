@@ -3,13 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vp dev",
-    "build": "vp build --mode client && vp build && vp build --mode ssg && bun scripts/assert-build-output.ts",
-    "preview": "vp run build && wrangler dev",
-    "restore:dev": "wrangler dev --config wrangler.restore.toml --ip 127.0.0.1 --port 8790",
+    "dev": "cf dev",
+    "build": "vp build --mode client && vp build --mode ssg && cf build && bun scripts/assert-build-output.ts",
+    "preview": "bun run build && vp preview --host 127.0.0.1 --port 8787 --strictPort",
+    "restore:dev": "cf dev --mode restore",
     "seed:dummy": "bun scripts/seed-dummy-data.js",
     "seed:production": "bun scripts/fetch-production-data.js",
-    "deploy": "vp run build && wrangler deploy",
+    "deploy": "bun run build && cf deploy --prebuilt",
     "test": "vp test --project unit && vp test --project worker",
     "test:e2e": "playwright test",
     "test:e2e:preview": "playwright test --config playwright.preview.config.ts",
@@ -31,18 +31,17 @@
     "valibot": "^1.5.0"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.66.0",
-    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/vite-plugin": "^2.0.0",
+    "@cloudflare/vitest-plugin": "^1.11.0",
     "@cloudflare/workers-types": "^5.20261101.1",
-    "@hono/vite-build": "^1.11.1",
     "@playwright/test": "^1.64.1",
     "@tailwindcss/vite": "^4.3.3",
+    "cf": "^1.0.0",
     "happy-dom": "^21.0.4",
     "tailwindcss": "^4.3.3",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
     "vite-plus": "1.4.0",
-    "vitest": "4.1.11",
-    "wrangler": "^4.156.0"
+    "vitest": "4.1.11"
   },
   "overrides": {
     "@vitest/expect": "4.1.11",

@@ -161,7 +161,7 @@ Queue consumerは次の設定と動作で運用する。
 - `kf3-notif-archive-update`のbatch sizeは1、concurrencyは1とする。1 invocationで複数messageを並列処理しない。
 - consumer開始時の`Date.now()`を`updateNewsArchive`の`nowMs`へ渡し、`trigger=queue`で実行する。
 - 更新成功時はmessageをackする。message形式が不正な場合も更新を行わずackし、`news_archive_queue_invalid_message`へ記録する。
-- `updateNewsArchive`が失敗した場合はackせず、60秒後にretryする。Wrangler設定の最大retry回数は3とする。
+- `updateNewsArchive`が失敗した場合はackせず、60秒後にretryする。Queue設定の最大retry回数は3とする。
 - Queue consumerはheartbeatを送信しない。`HEALTHCHECKS_PING_URL`はscheduled handlerの開始、成功、失敗通知に使用する。
 - Queue consumerは`invalidateDisplayCache=false`で実行し、refreshが保存した表示KVをexpirationTtl満了まで維持する。クライアントは`officialCheckedAt`が5分以上古い表示を受け取るとrefreshを試みるため、表示用KVの保持時間と公式確認の更新間隔は別に管理する。
 - 同じmessageが重複配送されても、既存のETag条件付き取得、R2のcurrent更新条件、304経路で同じ更新結果を安全に再確認できる。無条件上書きは行わず、競合時はQueueのretryへ委ねる。refresh制御はDurable Objectが担当し、Queue consumerはCoordinatorを取得しない。

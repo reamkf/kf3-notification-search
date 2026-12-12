@@ -7,7 +7,7 @@
 - 取得方法: Cloudflare CLI `cf observability telemetry query`
 - 対象期間: 2026-09-27T04:38:23.347Z から 2026-10-04T04:38:18.000Z
 - 対象期間長: 7日
-- Wranglerのログ設定: `head_sampling_rate = 1`
+- Workersのログ設定: `headSamplingRate = 1`
 - Invocation件数: 114
 - Invocation CPU時間合計: 2,331 ms
 
