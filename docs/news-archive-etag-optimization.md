@@ -24,8 +24,8 @@ Queue consumerまたはscheduled fallbackの304経路では次を行わない。
 1. refreshは保存済みstateとcurrent HEADのETagが対応する場合だけ公式へ`If-None-Match`を送る。
 2. 公式が304を返したら、表示用KV `kf3-news`をmetadata付きで読む。
 3. merged本文KVのmetadataが現行v2で、`baseArchiveEtag`が現在のcurrent ETagと一致し、valueが存在する場合はvalueをclient JSONとして再利用する。この場合は本文を書き直さず、post-writeのcurrent HEADも省略する。
-4. merged本文KVを使えなければGET専用snapshot KVを文字列として読む。valueが存在し、metadataが現行v2、`source: "archive-snapshot"`、非nullの`baseArchiveEtag`がcurrent ETagと一致する場合だけ再利用する。読み取り失敗や条件不一致は最適化のmissとして扱う。
-5. snapshot KVを再利用した場合は同じJSONをmerged本文KVへ保存し、post-writeのcurrent HEADで競合を確認する。どちらのKVも使えなければ`readCurrentArchiveDocumentIfEtag`へfallbackし、R2本文を検証して投影する。
+4. merged本文KVを使えなければGET専用snapshot KVを読む。valueが存在し、metadataが現行v2、`source: "archive-snapshot"`、非nullの`baseArchiveEtag`がcurrent ETagと一致する場合だけ再利用する。snapshot KVはmerged本文KVへ保存し、post-writeのcurrent HEADで競合を確認する。クライアントの世代が一致する場合、merged本文は読み込まず、snapshot本文は文字列に変換せずに転送する。
+5. 両方のKVが存在せず、クライアントの世代が一致する場合はcurrent HEADでETagを再確認する。一致し、カスタムメタデータに有効な`newsCount`があれば、current本文の取得とmerged本文KVの生成を省略する。それ以外は`readCurrentArchiveDocumentIfEtag`でR2本文を検証して投影する。
 6. 可変state KV `kf3-news-refresh-state`をTTL 86400秒で更新する。クライアントの`X-KF3-News-Data-Version`が一致する場合はHTTP本文からJSON配列を省略し`{changed:false, metadata}`を返し、それ以外は同じJSONを`{news, metadata}`へ埋め込む。
 
 ## 設計方針

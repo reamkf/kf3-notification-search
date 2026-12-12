@@ -1,4 +1,5 @@
 import type { ExportedHandler } from "@cloudflare/workers-types";
+import type { ReadableStream as KVStream } from "@cloudflare/workers-types/experimental";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import {
@@ -127,7 +128,7 @@ const createJsonResponse = (json: string | ArrayBuffer, metadata?: NewsCacheMeta
 };
 
 const createRefreshResponse = (
-  clientJson: string,
+  clientJson: string | null,
   metadata: NewsCacheMetadataV2,
   clientDataVersion: string | null,
   refreshAvailableAt: string | null,
@@ -220,7 +221,7 @@ type RefreshDurations = {
 type RefreshMeasurements = RefreshDurations & {
   officialFetchCount: number;
   officialFetchStatus: "modified" | "not-modified" | null;
-  refreshDataSource: "kv" | "snapshot-kv" | "current" | "full-merge" | null;
+  refreshDataSource: RefreshNewsResult["refreshDataSource"] | null;
 };
 
 type NewsApiMeasurements = {
@@ -235,7 +236,6 @@ type NewsApiDataSource = "merged-kv" | "snapshot-kv" | "r2";
 
 type RefreshNewsResult = RefreshDurations & {
   officialFetchCount: number;
-  clientJson: string;
   newsCount: number;
   currentEtag: string | null;
   currentExists: boolean;
@@ -243,8 +243,11 @@ type RefreshNewsResult = RefreshDurations & {
   addedCount: number;
   updatedCount: number;
   officialFetchStatus: "modified" | "not-modified";
-  refreshDataSource: "kv" | "snapshot-kv" | "current" | "full-merge";
-};
+} & (
+    | { refreshDataSource: "full-merge" | "current"; clientJson: string }
+    | { refreshDataSource: "snapshot-kv"; clientJson: string | KVStream }
+    | { refreshDataSource: "kv" | "current-head"; clientJson: string | null }
+  );
 
 const measureRefreshOperation = async <T>(
   durations: RefreshDurations,
@@ -342,6 +345,7 @@ const getRefreshNewsUnconditionally = async (
 const getRefreshNews = async (
   env: WorkerBindings,
   dependencies: ServerDependencies,
+  clientDataVersion: string | null,
 ): Promise<RefreshNewsResult> => {
   const measurements: RefreshMeasurements = {
     refreshEligibilityDurationMs: 0,
@@ -371,51 +375,79 @@ const getRefreshNews = async (
   });
   measurements.officialFetchStatus = official.status;
   if (official.status === "not-modified") {
-    const cached = await measureRefreshOperation(measurements, "refreshCacheReadDurationMs", () =>
-      env.KF3_NOTIF_CACHE.getWithMetadata<NewsCacheMetadata>(cacheKey),
-    );
-    if (
-      cached.value !== null &&
-      isReusableNewsCacheMetadata(cached.metadata) &&
-      cached.metadata.baseArchiveEtag === eligibility.currentEtag
-    ) {
-      return {
-        ...measurements,
-        clientJson: cached.value,
-        newsCount: cached.metadata.newsCount,
-        currentEtag: eligibility.currentEtag,
-        currentExists: true,
-        officialCheckedAt: official.checkedAt,
-        addedCount: 0,
-        updatedCount: 0,
-        officialFetchStatus: "not-modified",
-        refreshDataSource: "kv",
-      };
+    const matchesClient =
+      clientDataVersion !== null && clientDataVersion === eligibility.currentEtag;
+    const unchanged = {
+      currentEtag: eligibility.currentEtag,
+      currentExists: true,
+      officialCheckedAt: official.checkedAt,
+      addedCount: 0,
+      updatedCount: 0,
+      officialFetchStatus: "not-modified" as const,
+    };
+    let bothMissing = true;
+    for (const key of [cacheKey, archiveSnapshotCacheKey]) {
+      const cached = await measureRefreshOperation(
+        measurements,
+        "refreshCacheReadDurationMs",
+        async () =>
+          matchesClient
+            ? env.KF3_NOTIF_CACHE.getWithMetadata<NewsCacheMetadata>(key, "stream")
+            : env.KF3_NOTIF_CACHE.getWithMetadata<NewsCacheMetadata>(key),
+      ).catch((error) => {
+        if (key === cacheKey) throw error;
+        return null;
+      });
+      if (cached?.value === null) continue;
+      bothMissing = false;
+      if (!cached) break;
+      const { value, metadata } = cached;
+      if (
+        isReusableNewsCacheMetadata(metadata) &&
+        metadata.baseArchiveEtag === eligibility.currentEtag &&
+        (key === cacheKey || metadata.source === "archive-snapshot")
+      ) {
+        if (key === archiveSnapshotCacheKey) {
+          return {
+            ...measurements,
+            ...unchanged,
+            clientJson: value,
+            newsCount: metadata.newsCount,
+            refreshDataSource: "snapshot-kv",
+          };
+        }
+        if (typeof value !== "string") await value.cancel();
+        return {
+          ...measurements,
+          ...unchanged,
+          clientJson: typeof value === "string" ? value : null,
+          newsCount: metadata.newsCount,
+          refreshDataSource: "kv",
+        };
+      }
+      if (typeof value !== "string") await value.cancel();
     }
 
-    const snapshot = await measureRefreshOperation(measurements, "refreshCacheReadDurationMs", () =>
-      env.KF3_NOTIF_CACHE.getWithMetadata<NewsCacheMetadata>(archiveSnapshotCacheKey),
-    ).catch(() => null);
-    if (
-      snapshot !== null &&
-      snapshot.value !== null &&
-      isReusableNewsCacheMetadata(snapshot.metadata) &&
-      snapshot.metadata.source === "archive-snapshot" &&
-      snapshot.metadata.baseArchiveEtag !== null &&
-      snapshot.metadata.baseArchiveEtag === eligibility.currentEtag
-    ) {
-      return {
-        ...measurements,
-        clientJson: snapshot.value,
-        newsCount: snapshot.metadata.newsCount,
-        currentEtag: eligibility.currentEtag,
-        currentExists: true,
-        officialCheckedAt: official.checkedAt,
-        addedCount: 0,
-        updatedCount: 0,
-        officialFetchStatus: "not-modified",
-        refreshDataSource: "snapshot-kv",
-      };
+    // 古いKVが残っている場合は本文を再生成して置き換える。
+    if (matchesClient && bothMissing) {
+      const head = await measureRefreshOperation(measurements, "archiveReadDurationMs", () =>
+        env.KF3_NOTIF_DATA.head(CURRENT_ARCHIVE_KEY),
+      ).catch(() => null);
+      const count = head?.customMetadata?.newsCount;
+      if (
+        head?.etag === clientDataVersion &&
+        count !== undefined &&
+        /^(0|[1-9]\d*)$/.test(count) &&
+        Number.isSafeInteger(Number(count))
+      ) {
+        return {
+          ...measurements,
+          ...unchanged,
+          clientJson: null,
+          newsCount: Number(count),
+          refreshDataSource: "current-head",
+        };
+      }
     }
 
     const current = await measureRefreshOperation(measurements, "archiveReadDurationMs", () =>
@@ -681,7 +713,7 @@ export const createNewsApp = (dependencies: ServerDependencies) => {
       lease = acquired.lease;
 
       const refreshFetchStartedAt = performance.now();
-      const result = await getRefreshNews(context.env, dependencies);
+      const result = await getRefreshNews(context.env, dependencies, clientDataVersion);
       const refreshFetchDurationMs = performance.now() - refreshFetchStartedAt;
       const refreshFinalizationStartedAt = performance.now();
       archiveCount = result.newsCount;
@@ -702,9 +734,10 @@ export const createNewsApp = (dependencies: ServerDependencies) => {
       // 変更なし世代はアーカイブetagを使いKV再利用を維持する。
       // 変更あり世代は一覧ハッシュを使い、null etag世代間の取り違えを防ぐ。
       const reusableArchiveEtag =
-        result.currentExists && result.addedCount === 0 && result.updatedCount === 0
-          ? result.currentEtag
-          : hashNewsClientJson(result.clientJson);
+        result.refreshDataSource === "full-merge" &&
+        (!result.currentExists || result.addedCount > 0 || result.updatedCount > 0)
+          ? hashNewsClientJson(result.clientJson)
+          : result.currentEtag;
       const cacheRefreshAvailableAt = new Date(nowMs + NEWS_REFRESH_COOLDOWN_MS).toISOString();
       const metadata = createNewsCacheMetadata(
         "merged",
@@ -717,7 +750,7 @@ export const createNewsApp = (dependencies: ServerDependencies) => {
         result.officialCheckedAt,
         cacheRefreshAvailableAt,
       );
-      const shouldWriteNewsData = result.refreshDataSource !== "kv";
+      const newsToWrite = result.refreshDataSource === "kv" ? null : result.clientJson;
       let newsDataWasWritten = false;
       let refreshStateWasWritten = false;
       const deleteWrittenCache = async () => {
@@ -744,10 +777,10 @@ export const createNewsApp = (dependencies: ServerDependencies) => {
         }
       };
       try {
-        if (shouldWriteNewsData) {
+        if (newsToWrite !== null) {
           const cachePutStartedAt = performance.now();
           try {
-            await context.env.KF3_NOTIF_CACHE.put(cacheKey, result.clientJson, {
+            await context.env.KF3_NOTIF_CACHE.put(cacheKey, newsToWrite, {
               expirationTtl: newsCacheExpirationTtl,
               metadata: createNewsCacheMetadata(
                 "merged",
@@ -905,7 +938,7 @@ export const createNewsApp = (dependencies: ServerDependencies) => {
         archiveValidationDurationMs: result.archiveValidationDurationMs,
         clientProjectionDurationMs: result.clientProjectionDurationMs,
         clientJsonStringifyDurationMs: result.clientJsonStringifyDurationMs,
-        newsDataWritten: shouldWriteNewsData,
+        newsDataWritten: newsDataWasWritten,
         cachePutDurationMs,
         refreshStatePutDurationMs,
         currentEtagCheckDurationMs,
@@ -914,7 +947,7 @@ export const createNewsApp = (dependencies: ServerDependencies) => {
         refreshTotalDurationMs: performance.now() - refreshStartedAt,
       });
       return createRefreshResponse(
-        result.clientJson,
+        typeof result.clientJson === "string" ? result.clientJson : null,
         metadata,
         clientDataVersion,
         refreshAvailableAt,

@@ -8,11 +8,16 @@ import type { R2Bucket, R2PutOptions } from "@cloudflare/workers-types/experimen
 import {
   CURRENT_ARCHIVE_KEY,
   LEGACY_ARCHIVE_KEY,
+  OFFICIAL_FETCH_STATE_KEY,
   buildBackupKeys,
   updateNewsArchive,
 } from "../news-archive";
 import { NEWS_ARCHIVE_UPDATE_MESSAGE_VERSION } from "../news-archive-queue";
-import { NEWS_CACHE_KEY } from "../news-cache-keys";
+import {
+  NEWS_ARCHIVE_SNAPSHOT_CACHE_KEY,
+  NEWS_CACHE_KEY,
+  NEWS_REFRESH_STATE_KEY,
+} from "../news-cache-keys";
 import { MIN_OFFICIAL_ENTRY_COUNT } from "../news-data";
 import { createNewsCacheMetadata } from "../news-response-metadata";
 import { createWorkerHandler } from "../server";
@@ -93,6 +98,59 @@ beforeEach(async () => {
 });
 
 describe("Cloudflare bindings", () => {
+  it.each([NEWS_CACHE_KEY, NEWS_ARCHIVE_SNAPSHOT_CACHE_KEY, null])(
+    "304で世代が一致すると本文を返さず確認時刻を保存する: %s",
+    async (key) => {
+      const current = await bindings.KF3_NOTIF_DATA.put(
+        CURRENT_ARCHIVE_KEY,
+        JSON.stringify(createDocument(1)),
+        {
+          customMetadata: { newsCount: "1" },
+        },
+      );
+      await bindings.KF3_NOTIF_DATA.put(
+        OFFICIAL_FETCH_STATE_KEY,
+        JSON.stringify({
+          version: 1,
+          officialEtag: '"official"',
+          currentEtag: current.etag,
+        }),
+      );
+      const json = JSON.stringify([createNews(1)]);
+      if (key) {
+        await bindings.KF3_NOTIF_CACHE.put(key, json, {
+          metadata: createNewsCacheMetadata(
+            key === NEWS_CACHE_KEY ? "merged" : "archive-snapshot",
+            null,
+            current.etag,
+            1,
+          ),
+        });
+      }
+      const response = await callFetch(
+        createWorkerHandler({
+          logger,
+          fetcher: async () => new Response(null, { status: 304, headers: { etag: '"official"' } }),
+        }),
+        new Request("https://example.com/api/kf3-news/refresh", {
+          method: "POST",
+          headers: { "X-KF3-News-Data-Version": current.etag },
+        }),
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        changed: false,
+        metadata: expect.objectContaining({ newsCount: 1, baseArchiveEtag: current.etag }),
+      });
+      expect(await bindings.KF3_NOTIF_CACHE.get(NEWS_CACHE_KEY)).toBe(key ? json : null);
+      expect(await bindings.KF3_NOTIF_CACHE.get(NEWS_REFRESH_STATE_KEY, "json")).toMatchObject({
+        baseArchiveEtag: current.etag,
+        officialCheckedAt: expect.any(String),
+        refreshAvailableAt: expect.any(String),
+      });
+    },
+  );
+
   it("実KVのcache hitをWorker APIから返す", async () => {
     const cached = [
       {

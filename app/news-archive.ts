@@ -812,6 +812,7 @@ const putCurrentArchive = async (
   bucket: R2Bucket,
   archive: ArchiveReadResult,
   mergedJson: string,
+  newsCount: number,
 ) => {
   const onlyIf =
     archive.currentExists && archive.etag !== null
@@ -822,6 +823,7 @@ const putCurrentArchive = async (
     result = await bucket.put(CURRENT_ARCHIVE_KEY, mergedJson, {
       onlyIf,
       httpMetadata: { contentType },
+      customMetadata: { newsCount: String(newsCount) },
     });
   } catch (error) {
     throw asArchiveError(
@@ -1187,7 +1189,12 @@ export const updateNewsArchive = async (
       mergedJson = serializeSortedNewsDocument(merged.document).json;
       dailyBackupKey = backupKeys.dailyKey;
       await putDailyBackup(dependencies.backupBucket, dailyBackupKey, archive.text);
-      updatedEtag = await putCurrentArchive(dependencies.dataBucket, archive, mergedJson);
+      updatedEtag = await putCurrentArchive(
+        dependencies.dataBucket,
+        archive,
+        mergedJson,
+        merged.stats.mergedCount,
+      );
       const cacheDeletions = [
         Promise.resolve().then(() => dependencies.cache.delete(NEWS_ARCHIVE_SNAPSHOT_CACHE_KEY)),
       ];

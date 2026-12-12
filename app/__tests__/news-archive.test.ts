@@ -842,6 +842,7 @@ describe("アーカイブ更新トランザクション", () => {
         options: {
           onlyIf: { etagMatches: "current-read-etag" },
           httpMetadata: { contentType: "application/json; charset=utf-8" },
+          customMetadata: { newsCount: String(MIN_OFFICIAL_ENTRY_COUNT) },
         },
       },
     ]);

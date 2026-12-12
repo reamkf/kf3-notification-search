@@ -89,7 +89,7 @@ type TestBindings = {
   env: WorkerBindings;
   dataGets: string[];
   cacheReads: string[];
-  cacheReadFormats: Array<{ key: string; type: "text" | "arrayBuffer" }>;
+  cacheReadFormats: Array<{ key: string; type: "text" | "arrayBuffer" | "stream" }>;
   getCurrentHeadCalls: () => number;
   cacheValues: Map<string, string>;
   cacheMetadata: Map<string, unknown>;
@@ -114,6 +114,7 @@ type BindingOptions = {
   queueSendBlock?: Promise<void>;
   legacyMissing?: boolean;
   stateText?: string;
+  currentNewsCount?: string;
   stateEtag?: string;
   checkStateText?: string;
   checkStateEtag?: string;
@@ -200,6 +201,8 @@ const createBindings = (
         // SAFETY: The test double returns the R2 metadata fields used by the handler.
         return {
           etag: options.conditionalCurrentMismatch ? "new-current-etag" : currentEtag,
+          customMetadata:
+            options.currentNewsCount === undefined ? {} : { newsCount: options.currentNewsCount },
         } as R2Object;
       }
       return null;
@@ -227,7 +230,7 @@ const createBindings = (
       if (options.cacheGetError) throw new Error("cache get failed");
       return cacheValues.get(key) ?? null;
     },
-    getWithMetadata: async (key: string, type: "text" | "arrayBuffer" = "text") => {
+    getWithMetadata: async (key: string, type: "text" | "arrayBuffer" | "stream" = "text") => {
       cacheReads.push(key);
       cacheReadFormats.push({ key, type });
       await options.cacheReadBlocks?.[key];
@@ -235,6 +238,9 @@ const createBindings = (
       if (key === NEWS_ARCHIVE_SNAPSHOT_CACHE_KEY && options.snapshotGetError)
         throw new Error("snapshot get failed");
       const value = cacheValues.get(key) ?? null;
+      if (type === "stream" && value !== null) {
+        return { value: new Response(value).body, metadata: cacheMetadata.get(key) ?? null };
+      }
       return {
         value: value === null || type === "text" ? value : new TextEncoder().encode(value).buffer,
         metadata: cacheMetadata.get(key) ?? null,
@@ -243,9 +249,10 @@ const createBindings = (
     },
     put: async (
       key: string,
-      value: string,
+      body: string | ReadableStream,
       putOptions: { expirationTtl?: number; metadata?: unknown },
     ) => {
+      const value = typeof body === "string" ? body : await new Response(body).text();
       if (options.cachePutError) throw new Error("cache put failed");
       if (options.cachePutBlock) await options.cachePutBlock;
       cacheValues.set(key, value);
@@ -1392,7 +1399,7 @@ describe("Worker API handler", () => {
     expect(payload).not.toHaveProperty("news");
     expect(response.headers.get("X-KF3-News-Data-Version")).toBe("current-etag");
     expect(setup.dataGets).not.toContain(CURRENT_ARCHIVE_KEY);
-    expect(setup.cacheReadFormats).toContainEqual({ key: NEWS_CACHE_KEY, type: "text" });
+    expect(setup.cacheReadFormats).toContainEqual({ key: NEWS_CACHE_KEY, type: "stream" });
     expect(setup.cacheReads).not.toContain(NEWS_ARCHIVE_SNAPSHOT_CACHE_KEY);
     expect(setup.getCurrentHeadCalls()).toBe(1);
     expect(setup.cachePuts).toHaveLength(1);
@@ -1461,7 +1468,7 @@ describe("Worker API handler", () => {
       expect(setup.dataGets).not.toContain(CURRENT_ARCHIVE_KEY);
       expect(setup.cacheReadFormats).toContainEqual({
         key: NEWS_ARCHIVE_SNAPSHOT_CACHE_KEY,
-        type: "text",
+        type: dataVersionMatches ? "stream" : "text",
       });
       expect(setup.cachePuts[0]).toMatchObject({
         key: NEWS_CACHE_KEY,
@@ -1479,6 +1486,55 @@ describe("Worker API handler", () => {
           officialCheckedAt: "2026-08-09T12:34:56.789Z",
         }),
       );
+    },
+  );
+
+  it.each([
+    ["current-etag", "2", false],
+    ["current-etag", undefined, true],
+    ["current-etag", "invalid", true],
+    ["old-etag", "2", true],
+  ] as const)(
+    "304でクライアント世代%s、R2件数%sの場合の本文取得",
+    async (version, count, readsBody) => {
+      const setup = createBindings(JSON.stringify(createDocument(2)), undefined, {
+        currentNewsCount: count,
+        stateText: JSON.stringify({
+          version: 1,
+          officialEtag: '"official-etag"',
+          currentEtag: "current-etag",
+        }),
+      });
+      const response = await callFetch(
+        createWorkerHandler({
+          fetcher: async () =>
+            new Response(null, { status: 304, headers: { etag: '"official-etag"' } }),
+        }),
+        new Request("https://example.com/api/kf3-news/refresh", {
+          method: "POST",
+          headers: { "X-KF3-News-Data-Version": version },
+        }),
+        setup.env,
+      );
+      expect(response.status).toBe(200);
+      const payload = await response.json();
+      expect(payload).toMatchObject({
+        metadata: {
+          newsCount: 2,
+          baseArchiveEtag: "current-etag",
+          refreshAvailableAt: expect.any(String),
+        },
+      });
+      if (version === "current-etag") {
+        expect(payload).toMatchObject({ changed: false });
+        expect(payload).not.toHaveProperty("news");
+      } else {
+        expect(payload).toHaveProperty("news.length", 2);
+      }
+      expect(setup.dataGets.includes(CURRENT_ARCHIVE_KEY)).toBe(readsBody);
+      expect(setup.cacheValues.has(NEWS_CACHE_KEY)).toBe(readsBody);
+      expect(setup.cacheValues.has(NEWS_REFRESH_STATE_KEY)).toBe(true);
+      expect(setup.queueMessages).toHaveLength(0);
     },
   );
 
