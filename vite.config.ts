@@ -12,6 +12,7 @@ const cloudflareDevOptimizeDeps = {
       kf3notif: {
         optimizeDeps: {
           include: [
+            "@cloudflare/workers-types",
             "dayjs",
             "dayjs/locale/ja",
             "dayjs/plugin/timezone",
