@@ -89,7 +89,7 @@ type TestBindings = {
   env: WorkerBindings;
   dataGets: string[];
   cacheReads: string[];
-  cacheReadFormats: Array<{ key: string; type: "text" | "arrayBuffer" | "stream" }>;
+  cacheReadFormats: Array<{ key: string; type: "text" | "stream" }>;
   getCurrentHeadCalls: () => number;
   cacheValues: Map<string, string>;
   cacheMetadata: Map<string, unknown>;
@@ -230,7 +230,7 @@ const createBindings = (
       if (options.cacheGetError) throw new Error("cache get failed");
       return cacheValues.get(key) ?? null;
     },
-    getWithMetadata: async (key: string, type: "text" | "arrayBuffer" | "stream" = "text") => {
+    getWithMetadata: async (key: string, type: "text" | "stream" = "text") => {
       cacheReads.push(key);
       cacheReadFormats.push({ key, type });
       await options.cacheReadBlocks?.[key];
@@ -242,7 +242,7 @@ const createBindings = (
         return { value: new Response(value).body, metadata: cacheMetadata.get(key) ?? null };
       }
       return {
-        value: value === null || type === "text" ? value : new TextEncoder().encode(value).buffer,
+        value,
         metadata: cacheMetadata.get(key) ?? null,
         cacheStatus: null,
       };
@@ -664,7 +664,6 @@ describe("Worker API handler", () => {
     expect(response.headers.get("content-type")).toBe("application/json; charset=UTF-8");
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("X-KF3-News-Source")).toBe(source);
-    expect(setup.cacheReadFormats).toContainEqual({ key, type: "arrayBuffer" });
     expect(setup.dataGets).toEqual([]);
   });
 

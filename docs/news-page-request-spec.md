@@ -79,6 +79,8 @@ R2 snapshotを読み込めない場合、または保存用スキーマの検証
 }
 ```
 
+KVに本文がある場合はストリームをそのまま返す。`news_api_succeeded`と各処理時間はレスポンス生成までを対象とし、本文の転送完了を保証しない。転送開始後に読み込みに失敗した場合はHTTP 500に切り替えられないため、クライアントは本文の受信と検証が完了した場合のみ一覧を採用する。
+
 GETのR2 snapshot、KV読み込み、またはレスポンス生成の失敗は`news_api_error`として記録する。`waitUntil()`内のGET write-throughまたは競合確認の失敗はHTTP成功を維持し、`news_api_cache_write_failed`として記録する。保存後の競合削除自体に失敗した場合は`news_api_cache_cleanup_failed`として記録する。GET成功時は`news_api_succeeded`として、`dataSource`、`primaryCacheReadDurationMs`、`refreshStateReadDurationMs`、`snapshotCacheReadDurationMs`、`archiveReadDurationMs`、`officialCheckStateReadDurationMs`、`totalDurationMs`、`workerVersionId`を記録する。GETは`news_api_fallback`を記録しない。refreshの失敗は`news_refresh_failed`として記録する。
 
 ## `POST /api/kf3-news/refresh`

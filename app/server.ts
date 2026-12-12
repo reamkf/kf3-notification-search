@@ -121,10 +121,11 @@ const createRefreshErrorLog = <T>(
 
 const refreshPath = "/api/kf3-news/refresh";
 
-const createJsonResponse = (json: string | ArrayBuffer, metadata?: NewsCacheMetadata) => {
+const createJsonResponse = (json: string | KVStream, metadata?: NewsCacheMetadata) => {
   const headers = createNewsResponseHeadersFromValidatedMetadata(metadata);
   headers.set("cache-control", "no-store");
-  return new Response(json, { headers });
+  // SAFETY: KVのストリームはResponseに渡せるが、WorkersとDOMでBYOB readerの型が異なる。
+  return new Response(json as BodyInit, { headers });
 };
 
 const createRefreshResponse = (
@@ -572,8 +573,7 @@ export const createNewsApp = (dependencies: ServerDependencies) => {
       const cachedNewsPromise = measureNewsApiOperation(
         measurements,
         "primaryCacheReadDurationMs",
-        () =>
-          context.env.KF3_NOTIF_CACHE.getWithMetadata<NewsCacheMetadata>(cacheKey, "arrayBuffer"),
+        () => context.env.KF3_NOTIF_CACHE.getWithMetadata<NewsCacheMetadata>(cacheKey, "stream"),
       );
       const refreshStatePromise = measureNewsApiOperation(
         measurements,
@@ -595,7 +595,7 @@ export const createNewsApp = (dependencies: ServerDependencies) => {
         () =>
           context.env.KF3_NOTIF_CACHE.getWithMetadata<NewsCacheMetadata>(
             archiveSnapshotCacheKey,
-            "arrayBuffer",
+            "stream",
           ),
       );
       if (cachedArchiveSnapshot.value !== null) {
