@@ -213,4 +213,4 @@ CloudflareのWorkers Buildsを使うと、GitHubまたはGitLabのリポジト�
 
 新規Workerの場合は **Workers & Pages** の **Create application** から **Import a repository** を選び、リポジトリを接続して **Save and Deploy** を実行する。
 
-Cloudflare dashboardのWorker名と `cloudflare.config.ts` の`worker.name`を一致させる。ビルドコマンドは`bun run build`、デプロイコマンドは`bunx cf deploy --prebuilt`に設定し、環境変数`VITE_SITE_ORIGIN`を指定する。詳細は [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) を参照する。
+Cloudflare dashboardのWorker名と `cloudflare.config.ts` の`worker.name`を一致させる。`bun run deploy`がビルドも実行するため、ビルドコマンドは空欄にし、デプロイコマンドに`bun run deploy`を指定する。環境変数`VITE_SITE_ORIGIN`には本番サイトのオリジンを設定する。詳細は [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) を参照する。
