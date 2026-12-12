@@ -2416,8 +2416,8 @@ describe("queue handler", () => {
 
 describe("hashNewsClientJson", () => {
   it("同一覧は同一値、異なる一覧は異なる値を返す", () => {
-    expect(hashNewsClientJson("[]")).toMatch(/^content-[0-9a-f]{16}$/);
-    expect(hashNewsClientJson("[]")).toBe(hashNewsClientJson("[]"));
+    expect(hashNewsClientJson("[]")).toBe("content-09612b07b5ecb5a5");
+    expect(hashNewsClientJson('[{"title":"お知らせ𠮷"}]')).toBe("content-9bcac608ebb7c1fb");
     expect(hashNewsClientJson('[{"title":"a"}]')).not.toBe(hashNewsClientJson('[{"title":"b"}]'));
   });
 });

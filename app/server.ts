@@ -146,16 +146,21 @@ const createRefreshResponse = (
   return response;
 };
 
-// 一覧バイト列の非暗号ハッシュ(FNV-1a 64bit)。変更を伴う更新世代の識別子として使う。
+// UTF-16コード単位の非暗号ハッシュ(FNV-1a 64bit)。変更を伴う更新世代の識別子として使う。
 // baseArchiveEtagがnullだと世代を区別できず、新旧KVの読み混ざりで古い一覧へ新しい時刻が付く。
 // 同一内容なら同一値になるため、同一覧の世代間では照合が通る(誤採用にならない)。
 export const hashNewsClientJson = (clientJson: string): string => {
-  let hash = 0xcbf29ce484222325n;
+  let high = 0xcbf29ce4;
+  let low = 0x84222325;
   for (let index = 0; index < clientJson.length; index++) {
-    hash ^= BigInt(clientJson.charCodeAt(index));
-    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+    // FNV素数は2^40 + 0x1b3。下位32bitの積はNumberで正確に表せる。
+    const mixed = (low ^ clientJson.charCodeAt(index)) >>> 0;
+    const product = mixed * 0x1b3;
+    const carry = Math.floor(product / 0x100000000);
+    high = (Math.imul(high, 0x1b3) + (mixed << 8) + carry) >>> 0;
+    low = product >>> 0;
   }
-  return `content-${hash.toString(16).padStart(16, "0")}`;
+  return `content-${high.toString(16).padStart(8, "0")}${low.toString(16).padStart(8, "0")}`;
 };
 
 type HeartbeatStage = "heartbeat-start" | "heartbeat-success" | "heartbeat-fail";
