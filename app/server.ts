@@ -149,8 +149,8 @@ const createRefreshResponse = (
   return response;
 };
 
-export const hashNewsClientJson = async (clientJson: string): Promise<string> =>
-  `content-${await sha256Hex(clientJson)}`;
+export const hashNewsClientJson = async (bytes: ArrayBuffer): Promise<string> =>
+  `content-${await sha256Hex(bytes)}`;
 
 type HeartbeatStage = "heartbeat-start" | "heartbeat-success" | "heartbeat-fail";
 
@@ -720,11 +720,14 @@ export const createNewsApp = (dependencies: ServerDependencies) => {
 
       // 変更なし世代はアーカイブetagを使いKV再利用を維持する。
       // 変更あり世代は一覧ハッシュを使い、null etag世代間の取り違えを防ぐ。
-      const reusableArchiveEtag =
+      const clientBytes =
         result.refreshDataSource === "full-merge" &&
         (!result.currentExists || result.addedCount > 0 || result.updatedCount > 0)
-          ? await hashNewsClientJson(result.clientJson)
-          : result.currentEtag;
+          ? new TextEncoder().encode(result.clientJson).buffer
+          : null;
+      const reusableArchiveEtag = clientBytes
+        ? await hashNewsClientJson(clientBytes)
+        : result.currentEtag;
       const cacheRefreshAvailableAt = new Date(nowMs + NEWS_REFRESH_COOLDOWN_MS).toISOString();
       const metadata = createNewsCacheMetadata(
         "merged",
@@ -737,7 +740,8 @@ export const createNewsApp = (dependencies: ServerDependencies) => {
         result.officialCheckedAt,
         cacheRefreshAvailableAt,
       );
-      const newsToWrite = result.refreshDataSource === "kv" ? null : result.clientJson;
+      const newsToWrite =
+        result.refreshDataSource === "kv" ? null : (clientBytes ?? result.clientJson);
       let newsDataWasWritten = false;
       let refreshStateWasWritten = false;
       const deleteWrittenCache = async () => {

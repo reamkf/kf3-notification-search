@@ -337,8 +337,8 @@ export const validateStoredNewsDocument = (value: SerializableValue): StoredNews
 
 export const parseStoredNewsDocument = validateStoredNewsDocument;
 
-export const sha256Hex = async (value: string): Promise<string> => {
-  const bytes = new TextEncoder().encode(value);
+export const sha256Hex = async (value: string | ArrayBuffer): Promise<string> => {
+  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 };

@@ -249,7 +249,7 @@ const createBindings = (
     },
     put: async (
       key: string,
-      body: string | ReadableStream,
+      body: string | ArrayBuffer | ReadableStream,
       putOptions: { expirationTtl?: number; metadata?: unknown },
     ) => {
       const value = typeof body === "string" ? body : await new Response(body).text();
@@ -1013,7 +1013,7 @@ describe("Worker API handler", () => {
   it("refresh成功時は公式とのmerge結果をKVへ保存しmetadata付きで返す", async () => {
     const archive = createDocument(1, true);
     const official = createDocument(MIN_OFFICIAL_ENTRY_COUNT);
-    official.news[0] = { ...official.news[0], category: "refresh" };
+    official.news[0] = { ...official.news[0], title: "お知らせ𠮷", category: "refresh" };
     const setup = createBindings(JSON.stringify(archive));
     setup.env.CF_VERSION_METADATA = {
       id: "version-refresh",
@@ -1044,7 +1044,9 @@ describe("Worker API handler", () => {
     expect(response.status).toBe(200);
     expect(payload.news).toHaveLength(MIN_OFFICIAL_ENTRY_COUNT);
     expect(payload.news[0].category).toBe("refresh");
-    const expectedEtag = await hashNewsClientJson(JSON.stringify(payload.news));
+    const expectedEtag = await hashNewsClientJson(
+      new TextEncoder().encode(JSON.stringify(payload.news)).buffer,
+    );
     expect(payload.metadata).toEqual({
       ...createNewsCacheMetadata(
         "merged",
@@ -2474,10 +2476,11 @@ describe("queue handler", () => {
 
 describe("hashNewsClientJson", () => {
   it("表示用JSONのUTF-8バイト列からSHA-256の世代識別子を生成する", async () => {
-    expect(await hashNewsClientJson("[]")).toBe(
+    const encoder = new TextEncoder();
+    expect(await hashNewsClientJson(encoder.encode("[]").buffer)).toBe(
       "content-4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
     );
-    expect(await hashNewsClientJson('[{"title":"お知らせ𠮷"}]')).toBe(
+    expect(await hashNewsClientJson(encoder.encode('[{"title":"お知らせ𠮷"}]').buffer)).toBe(
       "content-1d4b7ded048155c48b16a74e342705c01b4b09d60c91f8df0c3e9fd8e81fab48",
     );
   });
